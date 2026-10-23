@@ -8,14 +8,14 @@ import pandas as pd
 import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
-from Datasets.io import file_hash
-from Datasets.io import exclusive_output
-from Datasets.protocol import protocol, regimes
-from Datasets.schema import CanonicalWriter
-from Datasets.selection import extend, select_scales, scale_chain
-from Datasets.population import Population, analyze, calculate_batch, validate_table
-from Datasets.prepare import prepare, load_table
-from Datasets.quito import convert_quito, _regularize_group
+from src.preprocessing.io import file_hash
+from src.preprocessing.io import exclusive_output
+from src.preprocessing.protocol import protocol, regimes
+from src.preprocessing.schema import CanonicalWriter
+from src.preprocessing.selection import extend, select_scales, scale_chain
+from src.preprocessing.population import Population, analyze, calculate_batch, validate_table
+from src.preprocessing.prepare import prepare, load_table
+from src.preprocessing.quito import convert_quito, _regularize_group
 
 
 def small_protocol():
@@ -158,7 +158,7 @@ def test_generated_cohort_consumable_by_public_runner(panel, tmp_path):
     path = out / result['cohorts'][0]['cohort']
     m = json.loads(path.read_text())
     assert result['status'] == 'PASS' and not result['cohorts'][0]['published_match']
-    from reproduction.data import load_cohort, build_bundle
+    from src.reproduction.data import load_cohort, build_bundle
     args = SimpleNamespace(dataset='extended_wikipedia', cohort_file=path, scale=100000,
                            canonical_root=str(root), seq_len=16, pred_len=8)
     loaded, _ = load_cohort(args)
@@ -202,7 +202,7 @@ def test_parallel_tsf_matches_serial(panel, tmp_path):
 
 def test_interrupted_population_resumes_only_missing_batches(panel, tmp_path, monkeypatch):
     pytest.importorskip('statsmodels')
-    import Datasets.population as module
+    import src.preprocessing.population as module
     root, _ = panel; pop = Population(root, protocol('extended_wikipedia', small_protocol()))
     calls = []
     def interrupted(job):
@@ -245,7 +245,7 @@ def test_raw_checksum_rejects_different_quito_input(tmp_path):
 
 def test_custom_cli_auto_anchor_nested_and_verified_table_reuse(tmp_path):
     pytest.importorskip('statsmodels')
-    from Datasets.__main__ import main
+    from src.preprocessing.__main__ import main
     root, out = tmp_path/'canonical', tmp_path/'prepared'
     values = [np.random.default_rng(i).normal(size=25064).astype(np.float32) for i in range(9)]
     write_panel(root, values, name='custom_sensor')
@@ -297,7 +297,7 @@ def test_custom_protocol_required_settings_and_channel(tmp_path):
 
 @pytest.mark.parametrize('corruption', ['schema', 'pointer', 'values'])
 def test_complete_validation_before_first_tsf_batch(panel, tmp_path, monkeypatch, corruption):
-    import Datasets.population as module
+    import src.preprocessing.population as module
     root, _ = panel
     index_path = root/'extended_wikipedia/series_index.parquet'
     idx = pd.read_parquet(index_path)

@@ -12,21 +12,39 @@ python scripts/export_public.py --output /path/to/new-public-directory
 
 The destination must not exist. The exporter checks every copied file against its source and copies no Git history, experiment results, caches, checkpoints, or research-only campaigns. It neither deletes source files nor stages, commits, or pushes anything. Publish the exported directory as the public repository; committing in the original research worktree alone does not exclude already tracked research files.
 
+## Layout
+
+```text
+src/        # Forecasting, retrieval, loaders, reproduction and preprocessing
+  models/  layers/  data_provider/  exp/  common/  utils/
+  reproduction/  preprocessing/  run.py
+data/
+  general/  # ETT/ and experiment/ CSVs; checksums.json
+  web/      # Wiki/Quito packaged cohorts
+  README.md
+configs/    # Experiment presets and cohort identities
+scripts/    # Training and export entrypoints
+tests/      # Portable validation
+reproduce.py
+```
+
+Public Python modules use the `src.*` namespace. Run grids with `python -m src.reproduction.sweep` and preprocessing with `python -m src.preprocessing`. The root `reproduce.py` and `scripts/train_forecasting.py` remain the forecasting entrypoints.
+
 ## Included scope
 
 | Files | Purpose |
 |---|---|
-| `reproduce.py`, `run.py`, `scripts/train_forecasting.py`, `reproduction/` | Shared arguments, train/evaluate entrypoints, grids, runtime configuration |
-| `models/`, `layers/`, `utils/`, `data_provider/`, `exp/`, `common/` | RAFT, exact/HNSW retrieval, CREST, Recall diagnostics, loaders and metrics |
+| `reproduce.py`, `src/run.py`, `scripts/train_forecasting.py`, `src/reproduction/` | Shared arguments, train/evaluate entrypoints, grids, runtime configuration |
+| `src/models/`, `src/layers/`, `src/utils/`, `src/data_provider/`, `src/exp/`, `src/common/` | RAFT, exact/HNSW retrieval, CREST, Recall diagnostics, loaders and metrics |
 | `configs/` | Presets, nested whole-series IDs, 100K anchors and reference hashes |
-| `Datasets/paper_data/` | Wiki and Quito-Hour: separate 100K, 200K, 400K and 800K Parquet files |
-| `data/ETT/`, `data/experiment/`, `data/general_checksums.json` | Six General datasets and their checksums |
-| `Datasets/` preprocessing modules and metadata | Common schema, Quito converter, train-only TSF, nested selection, packaging |
-| `experiments/main_raft_sharp_crest/frozen_cohorts.json` | Compatibility data still read by `data_provider/frozen_panel.py`; no historical campaign Python code is included |
+| `data/web/` | Wiki and Quito-Hour: separate 100K, 200K, 400K and 800K Parquet files |
+| `data/general/ETT/`, `data/general/experiment/`, `data/general/checksums.json` | Six General datasets and their checksums |
+| `src/preprocessing/` preprocessing modules and metadata | Common schema, Quito converter, train-only TSF, nested selection, packaging |
+| `configs/legacy_frozen_cohorts.json` | Compatibility data still read by `src/data_provider/frozen_panel.py`; no historical campaign Python code is included |
 | `tests/`, `requirements-test.txt` | Portable checks, including small four-method training/evaluation tests |
 | READMEs, licenses, attribution, `PUBLIC_FILES.txt`, export script | Usage, provenance and release selection |
 
-`run.py` remains because the public entrypoint imports its shared argument parser. Keep the complete allowlist rather than selecting only the model and launcher.
+`src/run.py` remains because the public entrypoint imports its shared argument parser. Keep the complete allowlist rather than selecting only the model and launcher.
 
 ## Verify an exported copy
 
@@ -35,15 +53,15 @@ Activate the forecasting environment described in the main README and run from t
 ```bash
 pip install -r requirements-test.txt
 python -m pytest tests --ignore=tests/test_dataset_preparation.py -q
-python scripts/train_forecasting.py --data-type web --data-dir Datasets/paper_data \
+python scripts/train_forecasting.py --data-type web --data-dir data/web \
   --dataset extended_wikipedia --scale 200000 --pred-len 7 --method 'S&C' --dry-run
 python reproduce.py --dataset quito_hour --scale 200000 --pred_len 288 \
-  --canonical_root Datasets/paper_data --prepare_only --output outputs/quito-data-check
+  --canonical_root data/web --prepare_only --output outputs/quito-data-check
 ```
 
 The portable tests check all bundled Web scales, fixed-anchor targets, method routing, STP/MMR, Recall, loaders, and complete small Web/General training runs. They require no prior Git commit or research output directory. CUDA tests run only where CUDA is available.
 
-For the optional full-population preprocessing tests, use a Python 3.10+ environment with `Datasets/requirements.txt`, the forecasting dependencies, and pytest installed:
+For the optional full-population preprocessing tests, use a Python 3.10+ environment with `src/preprocessing/requirements.txt`, the forecasting dependencies, and pytest installed:
 
 ```bash
 python -m pytest tests/test_dataset_preparation.py -q
@@ -51,18 +69,19 @@ python -m pytest tests/test_dataset_preparation.py -q
 
 ## Reproducibility boundary
 
-The bundle supports the four methods on the six supplied General datasets and the supplied Wiki/Quito-Hour nested scales. It preserves model/retrieval configuration, cohorts, train-only normalization and fixed-100K evaluation. TailedTS configurations and manifests are included, but its raw forecasting data must be supplied separately. New custom datasets require preprocessing and a compatible forecasting configuration, as described in `Datasets/README.md`.
+The bundle supports the four methods on the six supplied General datasets and the supplied Wiki/Quito-Hour nested scales. It preserves model/retrieval configuration, cohorts, train-only normalization and fixed-100K evaluation. TailedTS configurations and manifests are included, but its raw forecasting data must be supplied separately. New custom datasets require preprocessing and a compatible forecasting configuration, as described in `data/README.md`.
 
 Portable checks and bounded training establish that the selected files are sufficient to execute the protocol; they do not constitute a fresh full paper-scale training campaign. Identical floating-point scores across environments or multithreaded HNSW builds are not guaranteed. Dependency versions, device availability and thread settings must be recorded for comparisons.
 
-## File-set validation (2026-10-23)
+## Layout validation (2026-10-24)
 
-An exported copy containing only the 110 allowlisted files was checked without `.git`, research campaigns, or original-worktree imports:
+The reorganized export contains 111 files. Its core modules use the `src.*` namespace; no legacy top-level module directory or research campaign is required.
 
-- 307 forecasting/runtime tests passed; 20 CUDA-only cases were skipped because CUDA was unavailable.
-- All eight bounded Web/General × four-method training runs completed, including checkpoint reload and evaluation.
-- 20 preprocessing tests passed (TSF/selection and Quito conversion checked in their available dependency environments).
-- 24 Wiki/Quito scale–horizon combinations passed raw-data/query/scaler/available-reference checks; fixed-anchor target hashes matched across scales at each horizon.
-- All six General CSV checksums and 24 dataset–horizon split/shape checks passed.
+- 313 forecasting/runtime tests and 20 preprocessing tests passed; 20 CUDA-only cases were skipped in CPU validation.
+- Eight small Web/General × four-method training/evaluation runs produced exactly the same metrics and prediction arrays before and after relocation.
+- The executable ASTs of 27 model/retrieval/training/common modules are unchanged after normalizing imports.
+- The 14 bundled CSV/Parquet files and 11 cohort/checksum manifests are byte-identical after relocation.
+- All 24 Wiki/Quito scale–horizon data checks and 24 General dataset–horizon checks match the previous layout audit. Fixed-anchor targets remain identical across scales at each horizon.
+- Default paths and JSON presets resolve repository data when invoked from another working directory; explicit external roots remain supported.
 
-The 12 multiprocessing DataLoader tests were run outside the restricted sandbox after the sandbox run stalled; all 12 passed. No full paper-scale training was repeated for this file-selection audit.
+Validation used an exported directory without Git history or original-worktree imports. Full paper-scale training and full-population TSF recomputation were not repeated. TailedTS still requires separately supplied data.

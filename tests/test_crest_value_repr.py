@@ -5,11 +5,11 @@ import pytest
 import torch
 import torch.nn.functional as F
 
-import run
-from layers.Retrieval import RetrievalTool
-from models.RAFT import Model
+from src import run
+from src.layers.Retrieval import RetrievalTool
+from src.models.RAFT import Model
 from test_retrieval_runtime import SyntheticDataset, make_config, reference_value_mmr
-from utils.value_mmr import paa_value_patch, validate_value_mmr_args
+from src.utils.value_mmr import paa_value_patch, validate_value_mmr_args
 
 
 class ValueDataset(SyntheticDataset):
@@ -99,8 +99,8 @@ def test_baseline_skips_all_crest_preparation_and_matches_similarity_aggregation
     tool = make_tool(retrieval_backend=backend, retrieval_controller='baseline',
                      crest_profile='invalid', stp_state_weight=float('nan'),
                      mmr_value_repr='random_projection', mmr_rp_dim=-1, mmr_rp_seed=-1)
-    with mock.patch('layers.Retrieval.compute_stp_profile', side_effect=AssertionError), \
-            mock.patch('layers.Retrieval.compute_mean_profile', side_effect=AssertionError), \
+    with mock.patch('src.layers.Retrieval.compute_stp_profile', side_effect=AssertionError), \
+            mock.patch('src.layers.Retrieval.compute_mean_profile', side_effect=AssertionError), \
             mock.patch.object(tool, '_build_value_mmr_bank', side_effect=AssertionError):
         tool.prepare_dataset(data)
     assert tool.profile_bank is None and tool.value_norm_banks == []

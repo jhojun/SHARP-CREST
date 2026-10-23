@@ -4,9 +4,9 @@ import numpy as np
 import pytest
 import torch
 
-from common.webscale_ts import InMemorySeriesBank, PanelWindowDataset, WindowManifest
-from layers.Retrieval import RetrievalTool
-from run import build_parser
+from src.common.webscale_ts import InMemorySeriesBank, PanelWindowDataset, WindowManifest
+from src.layers.Retrieval import RetrievalTool
+from src.run import build_parser
 
 
 def recall_fixture(cache_dir='', seed=0, enabled=True, topm=3):

@@ -2,7 +2,6 @@
   "dataset": "ETTh1",
   "method": "RAFT",
   "seed": 0,
-  "data_root": "./data",
   "train_epochs": 10,
   "patience": 0,
   "cpu_threads": 4,

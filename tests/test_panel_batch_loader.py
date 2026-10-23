@@ -13,11 +13,11 @@ from torch.utils.data import (
 )
 from torch.utils.data._utils.collate import default_collate
 
-from common.webscale_ts import InMemorySeriesBank, PanelWindowDataset, WindowManifest
-from data_provider.data_factory import DATASETS, IndexedDataset, data_provider
-from data_provider.panel_data_provider import PanelBatchDataset
-from exp.exp_long_term_forecasting import Exp_Long_Term_Forecast
-from models.RAFT import Model
+from src.common.webscale_ts import InMemorySeriesBank, PanelWindowDataset, WindowManifest
+from src.data_provider.data_factory import DATASETS, IndexedDataset, data_provider
+from src.data_provider.panel_data_provider import PanelBatchDataset
+from src.exp.exp_long_term_forecasting import Exp_Long_Term_Forecast
+from src.models.RAFT import Model
 
 
 def panel_bundle(channels=2, stride=1, label_len=0):
@@ -183,7 +183,7 @@ def test_legacy_provider_keeps_datasets_and_automatic_collation(legacy_csv, name
         seq_len=6, label_len=3, pred_len=2, features='M', target='OT',
         batch_size=5, num_workers=0,
     )
-    with mock.patch('data_provider.panel_data_provider.panel_data_provider', side_effect=AssertionError('panel dispatch')), \
+    with mock.patch('src.data_provider.panel_data_provider.panel_data_provider', side_effect=AssertionError('panel dispatch')), \
             mock.patch.object(PanelBatchDataset, '__init__', side_effect=AssertionError('panel loader')):
         dataset, loader = data_provider(args, flag)
         assert type(loader) is DataLoader

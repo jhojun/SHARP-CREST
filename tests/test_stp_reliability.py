@@ -4,8 +4,8 @@ import numpy as np
 import pytest
 import torch
 
-from utils.profile_reliability import section_boundaries
-from utils.stp_reliability import (
+from src.utils.profile_reliability import section_boundaries
+from src.utils.stp_reliability import (
     STP_FEATURE_NAMES,
     compute_stp_iqr_scale,
     compute_stp_profile,

@@ -6,9 +6,9 @@ import numpy as np
 import pytest
 import torch
 
-from common.webscale_ts import InMemorySeriesBank, PanelWindowDataset
-from data_provider.webscale_panel_adapter import build_target_split_manifests
-from layers.Retrieval import RetrievalTool
+from src.common.webscale_ts import InMemorySeriesBank, PanelWindowDataset
+from src.data_provider.webscale_panel_adapter import build_target_split_manifests
+from src.layers.Retrieval import RetrievalTool
 
 
 def make_tool(**kwargs):
@@ -123,7 +123,7 @@ def test_search_timing_counts_one_native_query_only():
     tool = make_tool()
     tool._active_runtime = {'hnsw_search_ms': 7.0}
     index = RawIndex(*strided_outputs(2, 3))
-    with mock.patch('layers.Retrieval.time.perf_counter', side_effect=[10.0, 10.125]):
+    with mock.patch('src.layers.Retrieval.time.perf_counter', side_effect=[10.0, 10.125]):
         tool._unmasked_knn_query_arrays(index, np.zeros((2, 6), dtype=np.float32))
     assert tool._active_runtime['hnsw_search_ms'] == 132.0
     assert len(index.queries) == 1

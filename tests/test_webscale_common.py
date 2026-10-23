@@ -1,6 +1,6 @@
 import numpy as np
 
-from common.webscale_ts import (
+from src.common.webscale_ts import (
     InMemorySeriesBank,
     PanelWindowDataset,
     SeriesSubset,

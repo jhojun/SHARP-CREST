@@ -19,8 +19,8 @@ def main():
     for name in ('OMP_NUM_THREADS', 'MKL_NUM_THREADS', 'OPENBLAS_NUM_THREADS'):
         os.environ[name] = str(threads)
     sys.dont_write_bytecode = True
-    from reproduction.config import parse_args
-    from reproduction.runner import execute
+    from src.reproduction.config import parse_args
+    from src.reproduction.runner import execute
     execute(parse_args())
 
 

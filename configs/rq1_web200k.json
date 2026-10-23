@@ -3,7 +3,6 @@
   "method": "RAFT",
   "scale": 200000,
   "seed": 0,
-  "data_root": "./data",
   "topm": 40,
   "mmr_candidate_pool": 100,
   "profile_reliability_k": 40,

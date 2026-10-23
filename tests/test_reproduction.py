@@ -8,9 +8,9 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
 import torch
-from reproduction.config import parse_args, ROOT
-from reproduction.data import array_hash, load_cohort, build_bundle
-from reproduction.runner import execute
+from src.reproduction.config import parse_args, ROOT
+from src.reproduction.data import array_hash, load_cohort, build_bundle
+from src.reproduction.runner import execute
 
 
 def test_config_overrides_and_method_mapping(tmp_path):
@@ -40,10 +40,10 @@ def test_published_nested_cohorts():
 
 def test_stp_defaults_and_explicit_weight_override(tmp_path):
     from types import SimpleNamespace
-    from run import build_parser
-    from models.RAFT import Model
-    from layers.Retrieval import RetrievalTool
-    from utils.profile_reliability import stp_weights_from_args
+    from src.run import build_parser
+    from src.models.RAFT import Model
+    from src.layers.Retrieval import RetrievalTool
+    from src.utils.profile_reliability import stp_weights_from_args
     expected = (0.5, 0.25, 0.25)
     raw = build_parser().parse_args(['--data', 'ETTh1', '--model_id', 'test', '--enc_in', '7'])
     assert stp_weights_from_args(raw) == expected
@@ -70,7 +70,7 @@ def test_stp_defaults_and_explicit_weight_override(tmp_path):
 
 @pytest.fixture
 def tiny_data(tmp_path):
-    directory=tmp_path/'data/web_scale_datasets/processed/extended_wikipedia';directory.mkdir(parents=True)
+    directory=tmp_path/'data/web/processed/extended_wikipedia';directory.mkdir(parents=True)
     values=np.random.default_rng(711).normal(size=(3,120,1)).astype(np.float32)
     pq.write_table(pa.table({'values':[s.ravel().tolist() for s in values]}),directory/'part.parquet')
     pq.write_table(pa.table(dict(series_id=[0,1,2],part_file=['part.parquet']*3,row_group=[0]*3,row_in_group=[0,1,2],length=[120]*3,n_channels=[1]*3)),directory/'series_index.parquet')
@@ -80,7 +80,7 @@ def tiny_data(tmp_path):
         selected_identities=[],anchor_source_ids=[2],selected_series_count=3,selection_seed=0,cohort_hash=h,
         selected_series_hash=h,selected_raw_bank_hash=array_hash(values.reshape(-1,1)),expected={})
     p=tmp_path/'cohort.json';p.write_text(json.dumps(m))
-    general=tmp_path/'data/experiment';general.mkdir()
+    general=tmp_path/'data/general/experiment';general.mkdir(parents=True)
     df=pd.DataFrame(np.random.default_rng(71).normal(size=(360,8)),columns=['x'+str(i) for i in range(7)]+['OT'])
     df.insert(0,'date',pd.date_range('2000-01-01',periods=360,freq='h'));df.to_csv(general/'Exchange_wide.csv',index=False)
     return tmp_path/'data',p
@@ -89,8 +89,8 @@ def tiny_data(tmp_path):
 @pytest.mark.parametrize('dataset',['extended_wikipedia','Exchange'])
 @pytest.mark.parametrize('method',['RAFT','SHARP','CREST','S&C'])
 def test_four_methods_train_and_evaluate(tmp_path,tiny_data,dataset,method,monkeypatch):
-    from models.RAFT import Model
-    from exp.exp_long_term_forecasting import Exp_Long_Term_Forecast
+    from src.models.RAFT import Model
+    from src.exp.exp_long_term_forecasting import Exp_Long_Term_Forecast
     prepare=Model.prepare_dataset;train=Exp_Long_Term_Forecast.train
     def checked_prepare(self,*datasets):
         assert torch.get_num_threads()==2
@@ -129,7 +129,7 @@ def test_four_methods_train_and_evaluate(tmp_path,tiny_data,dataset,method,monke
 @pytest.mark.parametrize('fail',[False,True])
 def test_retrieval_thread_limits_restore_on_success_and_failure(fail):
     from threadpoolctl import threadpool_limits
-    from reproduction.threads import retrieval_threads,thread_snapshot
+    from src.reproduction.threads import retrieval_threads,thread_snapshot
     previous=torch.get_num_threads()
     try:
         with threadpool_limits(limits=4):
@@ -167,8 +167,8 @@ def test_cohort_tampering_and_horizon_identity(tmp_path,tiny_data):
 
 
 def test_general_hnsw_threads_are_applied(tmp_path,tiny_data):
-    from data_provider.legacy_data_provider import legacy_data_provider
-    from models.RAFT import Model
+    from src.data_provider.legacy_data_provider import legacy_data_provider
+    from src.models.RAFT import Model
     root,_=tiny_data
     a=parse_args(['--dataset','Exchange','--method','SHARP','--data_root',str(root),
         '--seq_len','24','--pred_len','4','--label_len','0','--topm','4','--no_use_gpu',
