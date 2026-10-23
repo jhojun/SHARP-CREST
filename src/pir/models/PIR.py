@@ -211,14 +211,14 @@ class Model(nn.Module):
         # values = values.reshape(self.in_c, bs, -1, self.pred_len)
         values = self.value_permute  # [in_c, N, pred_len]
 
-        # reshape 为 [1, in_c, N, pred_len]，为 batch gather 做准备
+        # Add a batch dimension for candidate gathering.
         values = values.unsqueeze(0)  # [1, in_c, N, pred_len]
 
         # indices_topk.shape = [bs, in_c, k]
-        # 需要扩展为 [bs, in_c, k, 1] 以便 gather
+        # Arrange candidate indices by channel and batch for gathering.
         indices = indices_topk.permute(1, 0, 2).unsqueeze(-1)  # [in_c, bs, k, 1]
 
-        # 转换 values 为 [in_c, 1, N, pred_len] 以与 indices 对齐
+        # Broadcast candidate values across the query batch.
         values = values.expand(bs, -1, -1, -1)  # [in_c, 1, N, pred_len]
 
         # gather

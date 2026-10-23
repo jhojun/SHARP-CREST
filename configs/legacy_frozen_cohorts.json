@@ -63,7 +63,7 @@
       ]
     ],
     "cohort_hash": "f8d563d0d6d7924384456a465ad1b37039fe9d88135547be2426eef0bea9a6a9",
-    "source": "/home/hjjang/mainstream-SHARP/SHARP-quito-ind1-tsf-queryscale-fiveway/results/quito-ind1-tsf-queryscale-fiveway-v1/representative_cohort_hour_ind1.csv",
+    "source": "Frozen TSF-stratified cohort selection (quito_hour)",
     "source_sha256": "fda2a31c2c5fb4409894647633f7b3dc25933f837cad28aab95ea857e1450d17"
   },
   "quito_min": {
@@ -568,7 +568,7 @@
       ]
     ],
     "cohort_hash": "57cda7de4c8489726cc88d52b274a89b8ce081a6ee8f12efb9e58e48c6ba91f6",
-    "source": "/home/hjjang/mainstream-SHARP/SHARP-quito-ind1-tsf-queryscale-fiveway/results/quito-ind1-tsf-queryscale-fiveway-v1/representative_cohort_min_ind1.csv",
+    "source": "Frozen TSF-stratified cohort selection (quito_min)",
     "source_sha256": "72c1b7a858204a28e234a784d7f38fd298b63d0a32e5b9ef7139b0d464e0082e"
   },
   "tailedts_202401": {
@@ -1093,7 +1093,7 @@
       102320
     ],
     "cohort_hash": "480ebe4cbed717f1d453a69fcd71f0398930860a88c604f7f2272b9bd74bb40f",
-    "source": "/home/hjjang/mainstream-SHARP/SHARP-webscale-tsf-representative-fiveway/results/webscale-tsf-representative-fiveway-v1/representative_cohorts.json",
+    "source": "Frozen TSF-stratified cohort selection (tailedts_202401)",
     "source_sha256": "c0667f16ac306f9071b155c7cd76e8d084fa89a98c13ed31a80ef4b593c9dc6a"
   },
   "extended_wikipedia": {
@@ -1161,7 +1161,7 @@
       63953
     ],
     "cohort_hash": "481ce76593df73ecaf052213a40256f30ec33ce41b2c36f671dd3307ebd23332",
-    "source": "/home/hjjang/mainstream-SHARP/SHARP-webscale-tsf-representative-fiveway/results/webscale-tsf-representative-fiveway-v1/representative_cohorts.json",
+    "source": "Frozen TSF-stratified cohort selection (extended_wikipedia)",
     "source_sha256": "c0667f16ac306f9071b155c7cd76e8d084fa89a98c13ed31a80ef4b593c9dc6a"
   }
 }
