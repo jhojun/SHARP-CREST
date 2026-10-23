@@ -19,12 +19,13 @@ def build_command(argv=None):
         'Extra reproduce.py options can follow --, e.g. -- --no_use_gpu '
         '--save_predictions. Relative paths are resolved from your current directory.'
     ))
+    parser.add_argument('--framework', choices=('raft', 'pir', 'knn_mts'), default='raft')
     parser.add_argument('--data-type', choices=DATASETS, required=True)
     parser.add_argument('--data-dir', type=Path, required=True,
                         help='Web: root containing dataset directories; General: directory containing CSV files')
     parser.add_argument('--dataset', required=True,
                         choices=DATASETS['web'] + DATASETS['general'])
-    parser.add_argument('--method', choices=('RAFT', 'SHARP', 'CREST', 'S&C'), required=True)
+    parser.add_argument('--method', choices=('BASE', 'RAFT', 'PIR', 'KNN', 'SHARP', 'CREST', 'S&C'), required=True)
     parser.add_argument('--scale', type=int, help='Web cohort label (default: 200000)')
     parser.add_argument('--pred-len', type=int, help='Forecast horizon; otherwise use the dataset default')
     parser.add_argument('--seed', type=int, default=42)
@@ -43,6 +44,23 @@ def build_command(argv=None):
         if extra[0] != '--':
             parser.error('additional reproduce.py arguments must follow --')
         extra = extra[1:]
+
+    if args.framework != 'raft':
+        command = [sys.executable, str(ROOT / 'scripts/train_model.py'),
+                   '--framework', args.framework, '--data-type', args.data_type,
+                   '--data-dir', str(args.data_dir.resolve()), '--dataset', args.dataset,
+                   '--method', args.method, '--seed', str(args.seed)]
+        for flag, value in (('--scale', args.scale), ('--pred-len', args.pred_len),
+                            ('--output', args.output.resolve() if args.output else None)):
+            if value is not None:
+                command += [flag, str(value)]
+        if args.dry_run:
+            command.append('--dry-run')
+        return command + (['--'] + extra if extra else [])
+    if args.method == 'BASE':
+        args.method = 'RAFT'
+    if args.method not in ('RAFT', 'SHARP', 'CREST', 'S&C'):
+        parser.error('RAFT framework requires BASE/RAFT, SHARP, CREST or S&C')
 
     command = [sys.executable, str(ROOT / 'reproduce.py'),
                '--dataset', args.dataset, '--method', args.method, '--seed', str(args.seed)]

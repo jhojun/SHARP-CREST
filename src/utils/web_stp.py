@@ -9,7 +9,7 @@ import numpy as np
 
 
 def fit_robust(bank,train_end):
-    # Exact definition reused from the audited diagnostics/ramp_parameter_sweep.py.
+    # Fit train-only robust statistics for CREST state profiles.
     q=np.stack([np.quantile(bank.get_series(int(s))[:train_end].astype(np.float64),[0,.25,.5,.75,1],axis=0) for s in bank.series_ids])
     med=q[:,2];iqr=q[:,3]-q[:,1];minimum=q[:,0];maximum=q[:,4]
     obs=np.array([np.min(v[v>0]) if np.any(v>0) else 1. for v in iqr.T])
