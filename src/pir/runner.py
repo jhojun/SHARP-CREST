@@ -57,6 +57,8 @@ def build_parser():
     p.add_argument('--sharp_c', type=float, default=None,
                    help='narrow search multiplier: default general=2, panel=5')
     p.add_argument('--crest_pool', type=int, default=100)
+    p.add_argument('--tau_v', type=float, default=1.0,
+                   help='candidate-future distance temperature; no automatic calibration')
     p.add_argument('--reliability_r', type=int, default=40)
     p.add_argument('--profile_sections', type=int, default=6)
     p.add_argument('--stp_weights', type=float, nargs=3, default=[.5, .25, .25])
@@ -75,6 +77,8 @@ def build_parser():
 
 def validate(args):
     resolve_defaults(args)
+    if not math.isfinite(args.tau_v) or args.tau_v <= 0:
+        raise ValueError("tau_v must be finite and positive")
     if args.learning_rate != .0001 or args.refine_lr != .0001 or list(args.stp_weights) != [.5,.25,.25]:
         raise ValueError("Public RQ1 fixes LR=1e-4 and CREST weights=(0.5,0.25,0.25)")
     if args.model != 'PIR' or args.retrieval_num != 50 or args.retrieval_stride != 1:
@@ -127,6 +131,7 @@ def source_record():
              *root.glob('data_provider/*.py'), *root.glob('exp/*.py'), *root.glob('utils/*.py'), *root.glob('retrieval/*.py')]
     record = {str(p.relative_to(root)): hashlib.sha256(p.read_bytes()).hexdigest() for p in sorted(paths)}
     shared = root.parent/'reproduction/model_data.py'
+    record['shared/candidate_reliability.py'] = hashlib.sha256((Path(__file__).resolve().parents[1]/'utils/candidate_reliability.py').read_bytes()).hexdigest()
     record['shared/model_data.py'] = hashlib.sha256(shared.read_bytes()).hexdigest()
     return record
 

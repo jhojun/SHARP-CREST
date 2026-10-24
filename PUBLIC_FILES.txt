@@ -37,6 +37,9 @@ data/web/quito_hour/400000.parquet
 data/web/quito_hour/800000.parquet
 data/web/quito_hour/package.json
 docs/PUBLIC_RELEASE.md
+docs/assets/mainFigure.png
+docs/tables/table7-web-scale.csv
+docs/tables/table8-standard.csv
 reproduce.py
 requirements-knn-mts.txt
 requirements-pir.txt
@@ -140,6 +143,7 @@ src/reproduction/sweep.py
 src/reproduction/threads.py
 src/run.py
 src/utils/__init__.py
+src/utils/candidate_reliability.py
 src/utils/hnsw_recall.py
 src/utils/main_protocol.py
 src/utils/main_training.py
@@ -152,11 +156,17 @@ src/utils/stp_reliability.py
 src/utils/value_mmr.py
 src/utils/web_stp.py
 src/utils/webscale_metrics.py
+tests/reliability_fixtures.py
+tests/reliability_reference.py
+tests/test_candidate_reliability.py
 tests/test_crest_value_repr.py
 tests/test_dataset_preparation.py
+tests/test_optional_models.py
+tests/test_optional_reliability.py
 tests/test_packaged_data.py
 tests/test_panel_batch_loader.py
 tests/test_public_entrypoints.py
+tests/test_reliability_spacing.py
 tests/test_reproduction.py
 tests/test_retrieval_runtime.py
 tests/test_stp_reliability.py

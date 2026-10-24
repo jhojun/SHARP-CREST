@@ -3,6 +3,7 @@ from collections import Counter
 import time
 import numpy as np
 import torch
+from src.utils.candidate_reliability import _weighted_quantile, VALUE_EPS
 from .controller import L2CREST, gaussian_l2_weights, gaussian_pearson_weights
 
 METHODS = ('KNN', 'KNN_SHARP', 'KNN_CREST', 'KNN_SHARP_CREST')
@@ -41,7 +42,8 @@ class RawWindowBank:
                  stp_weights=(.5,.25,.25), reliability_k=None, sigma_min=.05, sigma_max=.30,
                  mmr_chunk=1024, hnsw_m=32, hnsw_ef_construction=400, hnsw_ef_search=400,
                  hnsw_build_threads=32, hnsw_search_threads=32, metric='pearson', value_transfer='none',
-                 candidate_starts=None, search_backend='auto', cpu_search_threads=32, faiss_nprobe=32):
+                 candidate_starts=None, search_backend='auto', cpu_search_threads=32, faiss_nprobe=32,
+                 candidate_series_ids=None, candidate_local_starts=None, tau_v=1.0):
         if search_backend not in ('auto','cpu_exact','faiss_cpu'):
             raise ValueError('invalid search backend')
         if search_backend!='auto' and (metric!='pearson' or 'SHARP' in method):
@@ -75,6 +77,18 @@ class RawWindowBank:
                 raise ValueError('invalid explicit univariate train candidate starts')
             self.explicit_starts = starts
             count = len(starts)
+        self.candidate_series_ids = None
+        self.candidate_local_starts = None
+        if candidate_series_ids is not None or candidate_local_starts is not None:
+            if self.explicit_starts is None or candidate_series_ids is None or candidate_local_starts is None:
+                raise ValueError('panel candidate coordinates require starts, series IDs and local starts')
+            self.candidate_series_ids = torch.as_tensor(candidate_series_ids, dtype=torch.long, device=self.device)
+            self.candidate_local_starts = torch.as_tensor(candidate_local_starts, dtype=torch.long, device=self.device)
+            if (self.candidate_series_ids.shape != (count,) or self.candidate_local_starts.shape != (count,)
+                    or (self.candidate_local_starts < 0).any()):
+                raise ValueError('candidate coordinates must align with the explicit window bank')
+        if self.crest and self.explicit_starts is not None and self.candidate_series_ids is None:
+            raise ValueError('panel CREST requires true series IDs and local starts for temporal spacing')
         self.pool = crest_pool if self.crest else k
         reliability_k = k if reliability_k is None else reliability_k
         if count < 1 or not 1 <= k <= self.pool <= count*self.channels:
@@ -119,10 +133,19 @@ class RawWindowBank:
             self.hnsw_search_threads = hnsw_search_threads
             self.prepare_timing['index_seconds'] = time.perf_counter()-t
         self.controller = None
+        self.reliability_configuration = None
         if self.crest:
             t = time.perf_counter()
             self.controller = L2CREST(self.keys, k, self.pool, seed, temperature, profile_sections,
-                                    stp_weights, reliability_k, sigma_min, sigma_max, mmr_chunk, metric=metric)
+                                    stp_weights, reliability_k, sigma_min, sigma_max, mmr_chunk, metric=metric,
+                                    future_lookup=self.futures, candidate_coordinates=self.candidate_coordinates,
+                                    value_scale=self.training_value_scale(), horizon=horizon, tau_v=tau_v)
+            self.reliability_configuration = {
+                'formula': 'cr_q=A_q*V_q', 'neighborhood': 'stp_ranked_spaced_up_to_n',
+                'min_spacing': horizon, 'shortfall_policy': 'use_available', 'tau_v': self.controller.tau_v,
+                'value_space': 'train_standardized_scalar_future_before_value_transfer',
+                'value_scale': self.controller.value_scale.tolist(),
+            }
             synchronize(self.device); self.prepare_timing['profile_seconds'] = time.perf_counter()-t
         self.prepare_seconds = time.perf_counter()-started
         self.timings = dict(search_seconds=0., reliability_seconds=0., mmr_seconds=0., aggregation_seconds=0.)
@@ -138,6 +161,26 @@ class RawWindowBank:
     def candidate_past_starts(self, labels):
         return (self.explicit_starts[labels] if self.explicit_starts is not None else
                 torch.div(labels, self.channels, rounding_mode='floor'))
+
+    def candidate_coordinates(self, labels):
+        """Resolve scalar-variable IDs or panel source IDs and local window starts."""
+        if self.candidate_series_ids is not None:
+            return self.candidate_series_ids[labels], self.candidate_local_starts[labels]
+        return labels.remainder(self.channels), self.candidate_past_starts(labels)
+
+    def training_value_scale(self):
+        """Fit scalar future IQR with exact overlap multiplicities, without an NH bank."""
+        values = self.train_values.detach().cpu().numpy()
+        starts = (self.explicit_starts.cpu().numpy() if self.explicit_starts is not None
+                  else np.arange(len(self.keys)//self.channels)) + self.length
+        difference = np.zeros(len(values)+1, dtype=np.int64)
+        difference[starts] += 1
+        difference[starts+self.horizon] -= 1
+        weights = np.cumsum(difference[:-1])
+        keep = weights > 0
+        quartiles = _weighted_quantile(values[keep].reshape(-1),
+                                      np.repeat(weights[keep], self.channels), [.25, .75])
+        return torch.tensor([quartiles[1]-quartiles[0]+VALUE_EPS], dtype=torch.float32)
 
     @torch.no_grad()
     def predict(self, queries, query_ids=None, split='test'):
@@ -178,24 +221,25 @@ class RawWindowBank:
         controllers = None
         if self.crest:
             started = time.perf_counter()
-            r, mmr_lambda, sigma = self.controller.reliability(query, labels)
+            cr_q, lambda_q, sigma_q = self.controller.reliability(query, labels)
             synchronize(self.device); self.timings['reliability_seconds'] += time.perf_counter()-started
             started = time.perf_counter()
-            positions = self.controller.select(distances, mmr_lambda, labels, self.futures, query_ids, split)
+            positions = self.controller.select(distances, lambda_q, labels, self.futures, query_ids, split)
             distances, labels = distances.gather(1, positions), labels.gather(1, positions)
             distances, order = distances.sort(dim=1); labels = labels.gather(1, order)
-            controllers = torch.stack([r, mmr_lambda, sigma], -1)
+            controllers = torch.stack([cr_q, lambda_q, sigma_q], -1)
             synchronize(self.device); self.timings['mmr_seconds'] += time.perf_counter()-started
         started = time.perf_counter()
         gaussian = gaussian_pearson_weights if self.metric == 'pearson' else gaussian_l2_weights
-        weights = gaussian(distances, sigma) if self.crest else torch.softmax(-distances/self.temperature, dim=1)
+        weights = gaussian(distances, sigma_q) if self.crest else torch.softmax(-distances/self.temperature, dim=1)
         starts = self.candidate_past_starts(labels)
         candidate_last = self.train_values[starts+self.length-1, labels.remainder(self.channels)]
         prediction = aggregate_candidate_futures(self.futures(labels), weights, candidate_last,
                                                  query[:, -1], self.value_transfer)
         # Same gate formula/alpha/selected-distance statistic across all methods.
         mixing = self.alpha/(distances.mean(1)+self.alpha) if self.alpha else torch.zeros(len(query), device=self.device)
-        self.last = dict(weights=weights, controller=controllers, effective_candidates=1/weights.square().sum(1))
+        self.last = dict(weights=weights, controller=controllers, effective_candidates=1/weights.square().sum(1),
+                         reliability_components=self.controller.last_reliability_components if self.crest else None)
         synchronize(self.device); self.timings['aggregation_seconds'] += time.perf_counter()-started
         self.query_count += len(query)
         self.query_batches.setdefault(split, Counter())[len(query)] += 1

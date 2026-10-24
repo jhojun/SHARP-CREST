@@ -96,11 +96,11 @@ def topk_reliability(similarity, k):
     return torch.topk(similarity, k, dim=-1).values.mean(dim=-1)
 
 
-def map_reliability(reliability, sigma_min, sigma_max, lambda_min, lambda_max):
+def map_reliability(cr_q, sigma_min, sigma_max, lambda_min, lambda_max):
     # Higher reliability increases emphasis on retrieval relevance and weight
     # concentration; lower reliability favors diversity and broader weighting.
-    sigma_q = sigma_min + (1.0 - reliability) * (sigma_max - sigma_min)
-    lambda_q = lambda_min + reliability * (lambda_max - lambda_min)
+    sigma_q = sigma_min + (1.0 - cr_q) * (sigma_max - sigma_min)
+    lambda_q = lambda_min + cr_q * (lambda_max - lambda_min)
     return sigma_q, lambda_q
 
 
@@ -141,6 +141,9 @@ def validate_profile_args(args):
     if args.retrieval_controller == 'baseline':
         return resolved_k
     validate_crest_profile_options(args)
+    tau_v = getattr(args, "tau_v", 1.0)
+    if not math.isfinite(tau_v) or tau_v <= 0:
+        raise ValueError("tau_v must be finite and positive")
     if (not math.isfinite(args.mean_profile_temperature)
             or args.mean_profile_temperature <= 0):
         raise ValueError('mean_profile_temperature must be finite and > 0')

@@ -56,6 +56,8 @@ def parser():
     p.add_argument('--profile-sections', type=int, default=6)
     p.add_argument('--stp-weights', type=float, nargs=3, default=[.5,.25,.25])
     p.add_argument('--reliability-k', type=int, default=None, help='default: K')
+    p.add_argument('--tau-v', type=float, default=1.0,
+                   help='candidate-future distance temperature; no automatic calibration')
     p.add_argument('--sigma-min', type=float, default=.05)
     p.add_argument('--sigma-max', type=float, default=.30)
     p.add_argument('--mmr-chunk', type=int, default=1024)
@@ -84,7 +86,9 @@ def parser():
 
 def source_hashes():
     paths = [Path(__file__).resolve(), MODEL_PATH, *sorted((ROOT).rglob('*.py'))]
-    return {str(p.relative_to(ROOT)): file_hash(p) for p in paths}
+    result = {str(p.relative_to(ROOT)): file_hash(p) for p in paths}
+    result['shared/candidate_reliability.py'] = file_hash(ROOT.parent/'utils/candidate_reliability.py')
+    return result
 
 
 def training_source_hashes():
@@ -186,6 +190,8 @@ def evaluate(model, bank, data, split, args, out):
     controller = (np.lib.format.open_memmap(directory/'crest_controller.npy', mode='w+', dtype='float32',
                    shape=(*gates.shape, 3)) if bank.crest else None)
     totals = {name: np.zeros(5) for name in ('backbone', 'knn', 'combined')}
+    from .minimal_artifacts import Stats
+    components = {name: Stats() for name in ('A_q', 'V_q', 'N_q_size')}
     model.eval()
     begin, model_seconds = 0, 0.
     old_timing = dict(bank.timings)
@@ -214,6 +220,8 @@ def evaluate(model, bank, data, split, args, out):
             batch_effective[first:last] = bank.last['effective_candidates'].cpu().numpy()
             if bank.crest:
                 batch_controller[first:last] = bank.last['controller'].cpu().numpy()
+                for name, stats in components.items():
+                    stats.add(bank.last['reliability_components'][name].cpu().numpy())
         B = len(past)
         knn = knn.reshape(B, data.channels, args.pred_len).transpose(0, 2, 1)
         lam = lam.reshape(B, data.channels)
@@ -250,9 +258,10 @@ def evaluate(model, bank, data, split, args, out):
     metrics['effective_candidates'] = dict(mean=float(effective.mean(dtype=np.float64)),
         min=float(effective.min()), max=float(effective.max()), fraction_below_1_01=float((effective < 1.01).mean()))
     if bank.crest:
+        metrics['reliability_components'] = {name: stats.result() for name, stats in components.items()}
         metrics['crest_controller'] = {name: dict(mean=float(controller[..., i].mean(dtype=np.float64)),
             min=float(controller[..., i].min()), max=float(controller[..., i].max()))
-            for i, name in enumerate(('r_q','mmr_lambda_q','sigma_q'))}
+            for i, name in enumerate(('cr_q','lambda_q','sigma_q'))}
     timing = dict(wall_seconds=time.perf_counter()-started, backbone_forward_seconds=model_seconds,
                   scalar_series_queries=len(dataset)*data.channels,
                   **{k: bank.timings[k]-old_timing[k] for k in bank.timings})
@@ -315,6 +324,8 @@ def run(args):
     if args.k > data.audit['bank_candidates']:
         raise ValueError('K exceeds bank candidates')
     if 'CREST' in args.method:
+        if not math.isfinite(args.tau_v) or args.tau_v <= 0:
+            raise ValueError('tau_v must be finite and positive')
         if not args.k <= args.crest_pool <= data.audit['bank_candidates']:
             raise ValueError('CREST requires K <= pool <= candidate count')
         if (args.profile_sections < 2 or args.seq_len//args.profile_sections < 2 or args.mmr_chunk < 1
@@ -370,8 +381,10 @@ def run(args):
         bank = RawWindowBank(data.bank_values if panel else data.values[:data.ends['train']], args.seq_len, args.pred_len,
                              args.retrieval_device, args.k, args.temperature, args.alpha,
                              candidate_starts=data.candidate_starts if panel else None,
+                             candidate_series_ids=data.candidate_identity['source_id'] if panel else None,
+                             candidate_local_starts=data.candidate_identity['past_start'] if panel else None,
                              **{key: getattr(args, key) for key in ('method','metric','value_transfer','seed','crest_pool','profile_sections',
-                                'stp_weights','reliability_k','sigma_min','sigma_max','mmr_chunk','hnsw_m',
+                                'stp_weights','reliability_k','tau_v','sigma_min','sigma_max','mmr_chunk','hnsw_m',
                                 'hnsw_ef_construction','hnsw_ef_search','hnsw_build_threads','hnsw_search_threads',
                                 'search_backend','cpu_search_threads','faiss_nprobe')})
         write_json(out/'retrieval_runtime.json', dict(pools=threadpool_info(), search_backend=bank.search_backend,
@@ -390,7 +403,8 @@ def run(args):
             stp_input='original train-standardized windows, not Pearson-normalized keys',
             final_gate='alpha/(mean_final_selected_distance+alpha); alpha=0 -> zero',
             adaptive_two_stage='not invoked: no training queries or forbidden candidate intervals',
-            controller_columns=['r_q','mmr_lambda_q','sigma_q'],
+            controller_columns=['cr_q','lambda_q','sigma_q'],
+            reliability_definition=bank.reliability_configuration,
             profile_preparation_batch=4096, checkpoint_training_source_hashes=checkpoint.get('training_source_hashes')))
         metrics, splits = {}, {}
         evaluator = evaluate

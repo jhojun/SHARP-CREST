@@ -52,8 +52,8 @@ def save_results(args, model, dataset, pred, true, controllers):
     if controllers:
         controller = np.concatenate(controllers)
         np.save(root/'test_reliability.npy', controller)
-        result['test_reliability'] = dict(zip(('r_q', 'lambda_q', 'sigma_q'), controller.mean((0, 1)).astype(float).tolist()))
-        result['reliability_layout'] = '[test_query,channel,(r_q,lambda_q,sigma_q)]'
+        result['test_reliability'] = dict(zip(('cr_q', 'lambda_q', 'sigma_q'), controller.mean((0, 1)).astype(float).tolist()))
+        result['reliability_layout'] = '[test_query,channel,(cr_q,lambda_q,sigma_q)]'
         result['sigma_used_for_aggregation'] = False
     write_json(root/'metrics.json', result)
     write_json(root/'retrieval_timing.json', model.retrieval_adapter.report())

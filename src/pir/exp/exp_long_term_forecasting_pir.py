@@ -285,6 +285,9 @@ class Exp_Long_Term_Forecast_PIR(Exp_Basic):
         time_now = time.time()
         train_steps = len(train_loader)
         self.model.construct_index(len(train_data))
+        # Reliability compares training futures before candidate-specific normalization.
+        raw_values = (torch.empty_like(self.model.values)
+                      if 'CREST' in getattr(self.args, 'retrieval_method', '') else None)
         with torch.no_grad():
             for epoch in range(1):
                 iter_count = 0
@@ -293,6 +296,8 @@ class Exp_Long_Term_Forecast_PIR(Exp_Basic):
                     batch_y = batch_y.float().to(self.device)
                     index = index.to(self.device)
                     iter_count += 1
+                    if raw_values is not None:
+                        raw_values[index] = batch_y[:, -self.args.pred_len:, :]
                     self.model.add_key_value(batch_x, batch_y[:, -self.args.pred_len:, :], index)
 
                     if (i + 1) % 100 == 0:
@@ -312,7 +317,7 @@ class Exp_Long_Term_Forecast_PIR(Exp_Basic):
             from src.pir.retrieval import PIRRetrieval
             from src.pir.data_provider.pir_panel import candidate_metadata
             self.model.retrieval_adapter = PIRRetrieval(
-                self.model.keys, self.model.values, candidate_metadata(train_data), self.args)
+                self.model.keys, self.model.values, candidate_metadata(train_data), self.args, raw_values=raw_values)
             self.model.retrieval_adapter.timings['candidate_bank_seconds'] = bank_seconds
             self.model.retrieval_adapter.timings['prepare_index_total_seconds'] = time.perf_counter()-prepare_started
 

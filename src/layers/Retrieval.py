@@ -1,8 +1,8 @@
 """SHARP search and CREST augmentation for RAFT.
 
 SHARP uses HNSW with adaptive two-stage search. CREST estimates reliability
-from STP state agreement, selects candidates by MMR scores with trajectory
-redundancy, and adjusts aggregation weight concentration by reliability.
+from past agreement and future consistency, selects candidates by MMR scores
+with trajectory redundancy, and adjusts aggregation weight concentration by reliability.
 """
 
 import math
@@ -15,6 +15,9 @@ import torch.nn.functional as F
 from torch.utils.data import DataLoader
 
 from src.utils.hnsw_recall import HNSWRecallMixin
+from src.utils.candidate_reliability import (
+    future_consistency, value_iqr_scale, panel_value_iqr_scale, spaced_neighborhood,
+)
 from src.utils.panel_crest import PanelSTPSidecar, validate_panel_crest_options
 from src.utils.value_mmr import paa_value_patch, validate_value_mmr_args
 from src.utils.stp_reliability import (
@@ -29,7 +32,6 @@ from src.utils.profile_reliability import (
     map_reliability,
     resolved_reliability_k,
     robust_profile_distance,
-    topk_reliability,
 )
 
 
@@ -90,6 +92,7 @@ class RetrievalTool(HNSWRecallMixin):
         mmr_rp_seed=0,
         panel_exact_max_candidates=6000000,
         crest_weighting="gaussian",
+        tau_v=1.0,
     ):
         period_num = [16, 8, 4, 2, 1]
         if not 1 <= n_period <= len(period_num):
@@ -138,6 +141,12 @@ class RetrievalTool(HNSWRecallMixin):
             profile_reliability_k, topm
         )
         self.mean_profile_temperature = mean_profile_temperature
+        if not math.isfinite(tau_v) or tau_v <= 0:
+            raise ValueError("tau_v must be finite and positive")
+        self.tau_v = float(tau_v)
+        self.raw_future_bank = None
+        self.value_scale = None
+        self.last_reliability_components = None
         self.sigma_min = sigma_min
         self.sigma_max = sigma_max
         self.lambda_min = lambda_min
@@ -357,6 +366,8 @@ class RetrievalTool(HNSWRecallMixin):
         profile_ms = 0.0
         if self.crest_enabled:
             profile_start = time.perf_counter()
+            self.raw_future_bank = train_y
+            self.value_scale = value_iqr_scale(train_y)
             if self.crest_profile == 'stp':
                 self.profile_bank = compute_stp_profile(
                     train_x, self.profile_sections
@@ -689,6 +700,9 @@ class RetrievalTool(HNSWRecallMixin):
             self.profile_scale_postprocess = self.profile_scale.to(
                 self.retrieval_postprocess_device
             )
+            self.value_scale = panel_value_iqr_scale(
+                self.panel_series_bank, self.panel_candidate_manifest
+            )
             self._synchronize(self.retrieval_postprocess_device)
         except BaseException:
             self.cleanup_panel_crest_state()
@@ -709,11 +723,13 @@ class RetrievalTool(HNSWRecallMixin):
             sidecar.close()
             self.panel_stp_sidecar = None
         self._panel_rp_projection = None
+        self.value_scale = None
+        self.last_reliability_components = None
         self.profile_scale = None
         self.profile_scale_postprocess = None
 
     def _panel_profile_reliability(self, query_windows, candidate_labels):
-        """Estimate candidate reliability from STP-based state agreement."""
+        """Estimate cr_q from past agreement and candidate-future consistency."""
         if getattr(self, 'panel_stp_sidecar', None) is None:
             raise RuntimeError('panel CREST state has not been prepared')
         device = self.retrieval_postprocess_device
@@ -730,13 +746,50 @@ class RetrievalTool(HNSWRecallMixin):
             query_profiles, candidates, self.profile_scale_postprocess, self.stp_weights,
         )
         similarity = stp_distance_to_similarity(distance, self.mean_profile_temperature)
-        r_mean = topk_reliability(similarity, self.profile_reliability_k)
-        sigma_q, lambda_q = map_reliability(
-            r_mean, self.sigma_min, self.sigma_max, self.lambda_min, self.lambda_max,
+        cr_q, sigma_q, lambda_q = self._candidate_reliability(similarity, candidate_labels)
+        return cr_q, sigma_q, lambda_q, distance, similarity
+
+    def _candidate_reliability(self, similarity, candidate_labels):
+        """Combine A_q and V_q on STP-ranked, temporally separated neighbors."""
+        pool_labels = candidate_labels.detach().cpu().numpy()
+        if self.panel_mode:
+            series, starts = self.panel_candidate_manifest.resolve_ids(pool_labels)
+        else:
+            # General datasets use stride-one windows of one multivariate series.
+            series, starts = np.zeros_like(pool_labels), pool_labels
+        positions, valid = spaced_neighborhood(
+            similarity, series, starts, self.profile_reliability_k, self.pred_len,
         )
-        if not torch.isfinite(torch.stack([r_mean, sigma_q, lambda_q], dim=1)).all():
-            raise ValueError('non-finite profile controller output')
-        return r_mean, sigma_q, lambda_q, distance, similarity
+        N_q_size = valid.sum(dim=1)
+        A_q = (similarity.gather(1, positions) * valid).sum(dim=1) / N_q_size
+        labels = candidate_labels.detach().cpu().gather(1, positions.cpu())
+        consistency = []
+        for begin in range(0, len(labels), self.retrieval_aggregation_chunk_size):
+            selected = labels[begin:begin + self.retrieval_aggregation_chunk_size]
+            if self.panel_mode:
+                series, starts = self.panel_candidate_manifest.resolve_ids(selected.numpy().reshape(-1))
+                future = torch.from_numpy(self.panel_series_bank.get_windows(
+                    series, starts + self.seq_len, self.pred_len,
+                )).reshape(len(selected), self.profile_reliability_k, self.pred_len, self.channels)
+            else:
+                future = self.raw_future_bank[selected]
+            consistency.append(future_consistency(
+                future.to(similarity.device), self.value_scale, self.tau_v,
+                valid_mask=valid[begin:begin + len(selected)],
+            ))
+        V_q = torch.cat(consistency).to(A_q)
+        cr_q = A_q * V_q
+        sigma_q, lambda_q = map_reliability(
+            cr_q, self.sigma_min, self.sigma_max, self.lambda_min, self.lambda_max,
+        )
+        if not torch.isfinite(torch.stack([cr_q, sigma_q, lambda_q], dim=1)).all():
+            raise ValueError('non-finite candidate reliability output')
+        self.last_reliability_components = {
+            'A_q': A_q.detach(), 'V_q': V_q.detach(), 'cr_q': cr_q.detach(),
+            'N_q_size': N_q_size.detach(),
+        }
+        return cr_q, sigma_q, lambda_q
+
 
     def _panel_value_mmr_representation(self, labels, period):
         """Represent only this query chunk's Top-M future patches on CPU."""
@@ -810,7 +863,7 @@ class RetrievalTool(HNSWRecallMixin):
                 x, period_idx, query_indices, train, target_count=self.search_target,
             )
             start = self._stage_start(self.retrieval_postprocess_device)
-            r_q, sigma_q, lambda_q, _, _ = self._panel_profile_reliability(
+            cr_q, sigma_q, lambda_q, _, _ = self._panel_profile_reliability(
                 self._panel_stp_input(x, query_indices), labels
             )
             if start is not None:
@@ -841,7 +894,7 @@ class RetrievalTool(HNSWRecallMixin):
             selected_similarities = similarities.gather(1, selected).to(
                 self.retrieval_postprocess_device
             )
-            normalized = self.crest_weights(selected_similarities, r_q, sigma_q)
+            normalized = self.crest_weights(selected_similarities, cr_q, sigma_q)
             predictions.append(self._aggregate_panel_values(
                 selected_labels, normalized.cpu(), period,
             ))
@@ -1237,7 +1290,7 @@ class RetrievalTool(HNSWRecallMixin):
     def compute_profile_reliability_batch(
         self, query_windows, candidate_labels, query_indices=None, train=False
     ):
-        """Estimate General-data reliability from STP or mean-profile state agreement."""
+        """Estimate General-data cr_q from past agreement and future consistency."""
         if self.profile_bank_postprocess is None:
             raise RuntimeError('profile bank has not been prepared')
         device = self.retrieval_postprocess_device
@@ -1273,18 +1326,8 @@ class RetrievalTool(HNSWRecallMixin):
             similarity = distance_to_similarity(
                 distance, self.mean_profile_temperature
             )
-        r_mean = topk_reliability(similarity, self.profile_reliability_k)
-        sigma_q, lambda_q = map_reliability(
-            r_mean,
-            self.sigma_min,
-            self.sigma_max,
-            self.lambda_min,
-            self.lambda_max,
-        )
-        controller = torch.stack([r_mean, sigma_q, lambda_q], dim=1)
-        if not torch.isfinite(controller).all():
-            raise ValueError('non-finite profile controller output')
-        return r_mean, sigma_q, lambda_q, distance, similarity
+        cr_q, sigma_q, lambda_q = self._candidate_reliability(similarity, candidate_labels)
+        return cr_q, sigma_q, lambda_q, distance, similarity
 
     def _mmr_generator(self, period_idx, query_index, train):
         generator = torch.Generator(device='cpu')
@@ -1547,25 +1590,25 @@ class RetrievalTool(HNSWRecallMixin):
         return torch.cat(selected_chunks, dim=0)
 
     @staticmethod
-    def adaptive_softmax_weights(selected_similarities, reliability):
+    def adaptive_softmax_weights(selected_similarities, cr_q):
         """Adjust weight concentration through a reliability-dependent temperature."""
-        reliability = reliability.to(selected_similarities)
-        tau = 0.10 + 0.05 * (1.0 - reliability)
+        cr_q = cr_q.to(selected_similarities)
+        tau = 0.10 + 0.05 * (1.0 - cr_q)
         weights = torch.softmax(selected_similarities / tau[:, None], dim=1)
         if (not torch.isfinite(weights).all()
                 or not torch.allclose(weights.sum(1), torch.ones_like(tau), atol=1e-6, rtol=0)):
             raise ValueError('invalid adaptive softmax weights')
         return tau, weights
 
-    def crest_weights(self, similarities, reliability, sigma):
+    def crest_weights(self, similarities, cr_q, sigma_q):
         """Combine selected candidates with reliability-dependent weights.
 
         High reliability concentrates weight on more similar candidates;
         low reliability spreads weight across selected trajectories.
         """
         if self.crest_weighting == 'gaussian':
-            return self.gaussian_weights_batch(similarities, sigma)[1]
-        return self.adaptive_softmax_weights(similarities, reliability)[1]
+            return self.gaussian_weights_batch(similarities, sigma_q)[1]
+        return self.adaptive_softmax_weights(similarities, cr_q)[1]
 
     @staticmethod
     def gaussian_weights_batch(selected_similarities, sigma_q):
@@ -1686,7 +1729,7 @@ class RetrievalTool(HNSWRecallMixin):
             else:
                 values = self.y_data_all_mg[period_idx].flatten(start_dim=1)
                 start = self._stage_start(self.retrieval_postprocess_device)
-                _r_mean, sigma_q, lambda_q, _distance, _profile_similarity = (
+                cr_q, sigma_q, lambda_q, _distance, _profile_similarity = (
                     self.compute_profile_reliability_batch(
                         x, labels, query_indices=query_indices, train=train
                     )

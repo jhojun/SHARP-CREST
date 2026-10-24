@@ -152,6 +152,8 @@ def build_parser():
     parser.add_argument('--profile_sections', type=int, default=6)
     parser.add_argument('--profile_reliability_k', type=int, default=-1)
     parser.add_argument('--mean_profile_temperature', type=float, default=1.0)
+    parser.add_argument('--tau_v', type=float, default=1.0,
+                        help='candidate-future distance temperature (fixed; no automatic calibration)')
     parser.add_argument('--sigma_min', type=float, default=0.05)
     parser.add_argument('--sigma_max', type=float, default=0.30)
     parser.add_argument('--lambda_min', type=float, default=0.30)
@@ -209,6 +211,7 @@ def experiment_setting(args, iteration):
             f'_vchunk{args.value_mmr_chunk_size}'
         )
         setting += value_mmr_setting_suffix(args)
+        setting += f"_crAxV_spaceH_tauv{getattr(args, 'tau_v', 1.0)}"
     return _safe_setting_name(setting)
 
 

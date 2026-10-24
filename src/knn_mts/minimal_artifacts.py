@@ -61,7 +61,7 @@ def evaluate_minimal(model, bank, data, split, args, out):
                                  shape=(len(dataset),data.channels,args.k))
     totals={n:np.zeros(5) for n in ('backbone','knn','combined')}
     fixed={n:np.zeros(5) for n in totals}
-    stats={n:Stats() for n in ('mixing_lambda','effective_candidates','r_q','mmr_lambda_q','sigma_q')}
+    stats={n:Stats() for n in ('mixing_lambda','effective_candidates','cr_q','lambda_q','sigma_q','A_q','V_q','N_q_size')}
     model.eval();begin=0;model_seconds=0.;old=dict(bank.timings);started=time.perf_counter()
     for past,target,past_start in DataLoader(dataset,batch_size=args.retrieval_batch_size,shuffle=False,num_workers=args.num_workers):
         synchronize(args.device);tick=time.perf_counter()
@@ -79,7 +79,8 @@ def evaluate_minimal(model, bank, data, split, args, out):
             stats['effective_candidates'].add(bank.last['effective_candidates'].cpu().numpy())
             if bank.crest:
                 ctl=bank.last['controller'].cpu().numpy()
-                for j,n in enumerate(('r_q','mmr_lambda_q','sigma_q')):stats[n].add(ctl[:,j])
+                for j,n in enumerate(('cr_q','lambda_q','sigma_q')):stats[n].add(ctl[:,j])
+                for n in ('A_q','V_q','N_q_size'):stats[n].add(bank.last['reliability_components'][n].cpu().numpy())
         B=len(past);end=begin+B
         knn=knn.reshape(B,data.channels,args.pred_len).transpose(0,2,1);lam=lam.reshape(B,data.channels)
         combined=(1-lam[:,None,:])*backbone+lam[:,None,:]*knn;truth=target.numpy()
@@ -102,7 +103,8 @@ def evaluate_minimal(model, bank, data, split, args, out):
             fixed_test_MAE=f['combined']['MAE'],fixed_test_queries=int(data.fixed_mask.sum()),
             fixed_scalar_count=f['combined']['scalar_count'],full_test_MSE=metrics['combined']['MSE'],full_test_MAE=metrics['combined']['MAE'])
     for n in ('mixing_lambda','effective_candidates'):metrics[n]=stats[n].result(n=='effective_candidates')
-    if bank.crest:metrics['crest_controller']={n:stats[n].result() for n in ('r_q','mmr_lambda_q','sigma_q')}
+    if bank.crest:metrics['reliability_components']={n:stats[n].result() for n in ('A_q','V_q','N_q_size')}
+    if bank.crest:metrics['crest_controller']={n:stats[n].result() for n in ('cr_q','lambda_q','sigma_q')}
     timing=dict(wall_seconds=time.perf_counter()-started,backbone_forward_seconds=model_seconds,
                 scalar_series_queries=len(dataset)*data.channels,**{k:bank.timings[k]-old[k] for k in bank.timings})
     write_json(directory/'metrics.json',metrics);write_json(directory/'timing.json',timing)

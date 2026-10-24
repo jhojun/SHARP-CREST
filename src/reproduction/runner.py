@@ -112,6 +112,8 @@ def execute(args):
                 synchronize(args);t=time.perf_counter()
                 result=prepare(model,*datasets);synchronize(args)
                 timing['retrieval_prepare_wall_seconds']=time.perf_counter()-t
+            if tool.crest_enabled:
+                timing['reliability_configuration']=model.reliability_configuration
             timing['threads_after_retrieval']=thread_snapshot()
             timing['production_prepare_runtime']=dict(tool.prepare_runtime)
             timing['production_split_runtime']={s:dict(v) for s,v in tool.split_runtime.items()}

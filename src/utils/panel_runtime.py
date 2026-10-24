@@ -20,6 +20,12 @@ def prepare_panel_retrieval(model, configs, train_data, valid_data, test_data):
             tool.prepare_panel_crest_state(
                 train_data, cache_root=getattr(configs, 'cache_root', './retrieval-cache')
             )
+        if tool.crest_enabled:
+            model.reliability_configuration = {
+                'formula': 'cr_q=A_q*V_q', 'neighborhood': 'stp_ranked_spaced_up_to_n',
+                'min_spacing': tool.pred_len, 'shortfall_policy': 'use_available',
+                'tau_v': tool.tau_v, 'value_scale': tool.value_scale.tolist(),
+            }
         model.retrieval_dict = {}
         for split, data in datasets.items():
             payload = tool.retrieve_all(data, train=split == 'train', split=split)
@@ -97,7 +103,7 @@ def prepare_panel_retrieval(model, configs, train_data, valid_data, test_data):
             name: getattr(tool, name) for name in (
                 'retrieval_controller', 'crest_weighting', 'crest_profile', 'mmr_redundancy_source',
                 'mmr_candidate_pool', 'profile_sections', 'profile_reliability_k',
-                'stp_weights', 'mean_profile_temperature', 'sigma_min', 'sigma_max',
+                'stp_weights', 'mean_profile_temperature', 'tau_v', 'sigma_min', 'sigma_max',
                 'lambda_min', 'lambda_max', 'mmr_value_repr', 'mmr_paa_segments',
                 'mmr_rp_dim', 'mmr_rp_seed', 'value_mmr_chunk_size', 'retrieval_seed',
             )
@@ -106,6 +112,15 @@ def prepare_panel_retrieval(model, configs, train_data, valid_data, test_data):
             name: str(getattr(tool, name)) for name in (
                 'retrieval_postprocess_device', 'mmr_device',
             )
+        })
+    if tool.crest_enabled:
+        report['reliability_configuration'] = model.reliability_configuration
+        report['configuration'].update({
+            'reliability_formula': model.reliability_configuration['formula'],
+            'reliability_neighborhood': model.reliability_configuration['neighborhood'],
+            'reliability_min_spacing': tool.pred_len,
+            'reliability_shortfall_policy': 'use_available',
+            'value_scale': model.reliability_configuration['value_scale'],
         })
     # Save production accounting before the optional potentially long diagnostic.
     report_path = log_dir / f'{run_name}.json'

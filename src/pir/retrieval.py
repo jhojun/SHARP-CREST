@@ -8,16 +8,17 @@ import numpy as np
 import torch
 from torch.nn import functional as F
 
+from src.utils.candidate_reliability import spaced_neighborhood, future_consistency, value_iqr_scale
 from src.pir.utils.stp_reliability import compute_stp_profile, compute_stp_iqr_scale
 from src.pir.utils.stp_reliability import robust_stp_distance, stp_distance_to_similarity
-from src.pir.utils.profile_reliability import map_reliability, topk_reliability
+from src.pir.utils.profile_reliability import map_reliability
 
 
 METHODS = ('PIR', 'PIR_SHARP', 'PIR_CREST', 'PIR_SHARP_CREST')
 
 
 class PIRRetrieval:
-    def __init__(self, keys, values, metadata, args):
+    def __init__(self, keys, values, metadata, args, raw_values=None):
         self.keys, self.values, self.args = keys.detach(), values.detach(), args
         self.device = keys.device
         self.n, self.length, self.channels = keys.shape
@@ -28,6 +29,11 @@ class PIRRetrieval:
         self.timings = defaultdict(float)
         self.counts = defaultdict(int)
         self.controller_sums = {}
+        self.component_sums = {}
+        self.last_reliability_components = None
+        self.tau_v = float(getattr(args, "tau_v", 1.0))
+        if not math.isfinite(self.tau_v) or self.tau_v <= 0:
+            raise ValueError("tau_v must be finite and positive")
         self.last = None
         self.prepared = {}
         self.split = 'train'
@@ -82,7 +88,11 @@ class PIRRetrieval:
                     index.set_ef(args.hnsw_ef_search)
                     self.indices.append(index)
         if self.crest:
+            if raw_values is None or raw_values.shape != self.values.shape or not torch.isfinite(raw_values).all():
+                raise ValueError('CREST requires aligned training futures before PIR window normalization')
+            self.raw_values = raw_values.detach().to(self.device)
             with self.clock('profile_bank_seconds'):
+                self.value_scale = value_iqr_scale(self.raw_values)
                 self.profiles = compute_stp_profile(self.keys, args.profile_sections)
                 self.scale = compute_stp_iqr_scale(self.profiles)
 
@@ -189,8 +199,25 @@ class PIRRetrieval:
             candidate_profiles = self.profiles[:, :, channel:channel+1][labels]
             distance = robust_stp_distance(query_profile[:, :, channel:channel+1], candidate_profiles,
                                            self.scale[:, channel:channel+1], self.weights)
-            reliability = topk_reliability(stp_distance_to_similarity(distance, 1.0), self.args.reliability_r)
-            sigma, lam = map_reliability(reliability, .05, .30, .30, .90)
+            similarity = stp_distance_to_similarity(distance, 1.0)
+            positions, valid = spaced_neighborhood(
+                similarity, self.sid[labels].cpu().numpy(), self.starts[labels].cpu().numpy(),
+                self.args.reliability_r, self.values.shape[1],
+            )
+            N_q_size = valid.sum(1)
+            A_q = (similarity.gather(1, positions) * valid).sum(1) / N_q_size
+            neighbors = labels.gather(1, positions)
+            consistency = []
+            for begin in range(0, len(labels), 32):
+                selected = neighbors[begin:begin+32]
+                futures = self.raw_values[:, :, channel:channel+1][selected]
+                consistency.append(future_consistency(futures, self.value_scale[channel:channel+1],
+                    self.tau_v, valid_mask=valid[begin:begin+len(selected)]))
+            V_q = torch.cat(consistency)
+            cr_q = A_q * V_q
+            sigma_q, lambda_q = map_reliability(cr_q, .05, .30, .30, .90)
+            self.last_reliability_components = {'A_q': A_q, 'V_q': V_q, 'cr_q': cr_q,
+                                               'N_q_size': N_q_size}
         with self.clock(self.split+'/mmr_seconds'):
             futures = self.values[:, :, channel][labels]
             values = F.normalize(futures-futures.mean(-1, keepdim=True), dim=-1)
@@ -200,7 +227,7 @@ class PIRRetrieval:
             used[:, 0] = True
             uniforms = self.uniforms(series, starts, channel)
             for step in range(1, self.k):
-                mmr = lam[:, None]*scores-(1-lam[:, None])*redundancy
+                mmr = lambda_q[:, None]*scores-(1-lambda_q[:, None])*redundancy
                 probs = F.softmax(mmr.masked_fill(used, -torch.inf)/.1, dim=1)
                 # Accumulate in double to avoid finite-precision CDF gaps.
                 cdf = probs.double().cumsum(1)
@@ -216,7 +243,7 @@ class PIRRetrieval:
             # beta's input positions retain PIR's descending cosine semantics.
             selected_scores, order = selected_scores.sort(dim=1, descending=True)
             selected_labels = selected_labels.gather(1, order)
-        return selected_scores, selected_labels, torch.stack([reliability, lam, sigma], -1)
+        return selected_scores, selected_labels, torch.stack([cr_q, lambda_q, sigma_q], -1)
 
     @torch.no_grad()
     def retrieve(self, queries, query_metadata, split):
@@ -240,7 +267,7 @@ class PIRRetrieval:
         if not self.sharp:
             with self.clock(split+'/search_total_seconds'):
                 exact_scores, exact_labels = self.exact(normalized, lower, upper)
-        outputs, all_scores, all_labels, controllers = [], [], [], []
+        outputs, all_scores, all_labels, controllers, components = [], [], [], [], []
         for channel in range(self.channels):
             if self.sharp:
                 with self.clock(split+'/search_total_seconds'):
@@ -250,6 +277,8 @@ class PIRRetrieval:
             if self.crest:
                 scores, labels, controller = self.select(profile, scores, labels, channel, series, starts)
                 controllers.append(controller)
+                components.append(torch.stack([self.last_reliability_components[name]
+                    for name in ('A_q', 'V_q', 'N_q_size')], -1))
             with self.clock(split+'/aggregation_seconds'):
                 probs = F.softmax(scores, dim=1)
                 output = (self.values[:, :, channel][labels]*probs[:, :, None]).sum(1)
@@ -257,10 +286,13 @@ class PIRRetrieval:
             all_scores.append(scores)
             all_labels.append(labels)
         self.last = {'labels': torch.stack(all_labels, 1), 'scores': torch.stack(all_scores, 1),
-                     'controller': torch.stack(controllers, 1) if controllers else None}
+                     'controller': torch.stack(controllers, 1) if controllers else None,
+                     'reliability_components': torch.stack(components, 1) if components else None}
         if controllers:
             total = self.last['controller'].double().sum((0, 1))
             self.controller_sums[split] = self.controller_sums.get(split, 0)+total
+            component_total = self.last['reliability_components'].double().sum((0, 1))
+            self.component_sums[split] = self.component_sums.get(split, 0)+component_total
         self.sync()
         self.timings[split+'/retrieval_total_seconds'] += time.perf_counter()-retrieve_started
         self.counts[split+'/calls'] += 1
@@ -270,7 +302,13 @@ class PIRRetrieval:
     def report(self):
         return {'timings': dict(self.timings), 'counts': dict(self.counts),
                 'controller_mean_per_query_visit': {split: (total/(self.counts[split+'/queries']*self.channels)).cpu().tolist() for split, total in self.controller_sums.items()},
-                'controller_columns': ['r_q', 'lambda_q', 'sigma_q'],
+                'controller_columns': ['cr_q', 'lambda_q', 'sigma_q'],
+                'component_columns': ['A_q', 'V_q', 'N_q_size'],
+                'component_mean_per_query_visit': {split: (total/(self.counts[split+'/queries']*self.channels)).cpu().tolist() for split, total in self.component_sums.items()},
+                'reliability_definition': {'formula': 'cr_q=A_q*V_q', 'neighborhood': 'stp_ranked_spaced_up_to_n',
+                    'min_spacing': self.values.shape[1], 'shortfall_policy': 'use_available',
+                    'tau_v': self.tau_v, 'value_space': 'loader_values_before_pir_window_normalization',
+                    'value_scale': self.value_scale.tolist() if self.crest else None},
                 'method': self.args.retrieval_method, 'aggregation': 'native_cosine_softmax_temperature_1',
                 'sigma_used_for_aggregation': False, 'candidate_count': self.n,
                 'channels': self.channels, 'K': self.k, 'search_target': self.target,
@@ -302,6 +340,7 @@ class PIRRetrieval:
                     'scores': self.keys.new_empty((len(dataset), self.channels, self.k)),
                     'labels': torch.empty((len(dataset), self.channels, self.k), device=self.device, dtype=torch.long),
                     'controller': self.keys.new_empty((len(dataset), self.channels, 3)) if self.crest else None,
+                    'reliability_components': self.keys.new_empty((len(dataset), self.channels, 3)) if self.crest else None,
                 }
                 generator = torch.Generator().manual_seed(self.args.seed)
                 loader = DataLoader(dataset, batch_size=self.args.retrieval_batch_size,
@@ -320,6 +359,7 @@ class PIRRetrieval:
                         cache['labels'][positions] = self.last['labels']
                         if self.crest:
                             cache['controller'][positions] = self.last['controller']
+                            cache['reliability_components'][positions] = self.last['reliability_components']
                         if batch % 20 == 0 or batch+1 == len(loader):
                             print(f'[RetrievalPrepare] {split} batch {batch+1}/{len(loader)} queries={len(index)}', flush=True)
                 self.prepared[split] = cache
@@ -333,7 +373,8 @@ class PIRRetrieval:
             cache = self.prepared[split]
             output, scores = cache['output'][index], cache['scores'][index]
             self.last = {'labels': cache['labels'][index], 'scores': scores,
-                         'controller': cache['controller'][index] if self.crest else None}
+                         'controller': cache['controller'][index] if self.crest else None,
+                         'reliability_components': cache['reliability_components'][index] if self.crest else None}
         self.counts[split+'/cache_lookup_calls'] += 1
         self.counts[split+'/cache_lookup_queries'] += len(index)
         return output, scores, 0

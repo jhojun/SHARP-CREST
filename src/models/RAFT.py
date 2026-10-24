@@ -67,6 +67,7 @@ class Model(nn.Module):
             mean_profile_temperature=getattr(
                 configs, 'mean_profile_temperature', 1.0
             ),
+            tau_v=getattr(configs, 'tau_v', 1.0),
             sigma_min=getattr(configs, 'sigma_min', 0.05),
             sigma_max=getattr(configs, 'sigma_max', 0.30),
             lambda_min=getattr(configs, 'lambda_min', 0.30),
@@ -170,6 +171,12 @@ class Model(nn.Module):
 
         train_start = time.perf_counter()
         self.rt.prepare_dataset(train_data)
+        if self.rt.crest_enabled:
+            self.reliability_configuration = {
+                'formula': 'cr_q=A_q*V_q', 'neighborhood': 'stp_ranked_spaced_up_to_n',
+                'min_spacing': self.rt.pred_len, 'shortfall_policy': 'use_available',
+                'tau_v': self.rt.tau_v, 'value_scale': self.rt.value_scale.tolist(),
+            }
         prepare_ms = self.rt.prepare_runtime['prepare_total_ms']
         train_rt = self.rt.retrieve_all(train_data, train=True, split='train')
         train_split_ms = self.rt.split_runtime['train']['split_total_ms']
@@ -223,6 +230,8 @@ class Model(nn.Module):
                 retrieval_wall_seconds=(train_ms + valid_ms + test_ms)/1000,
                 masked_training_queries=masked, wide_fallback_count=train_stats['wide_fallbacks'],
                 fallback_ratio=train_stats['wide_fallbacks']/masked if masked else 0.)
+            if self.rt.crest_enabled:
+                self.retrieval_runtime['reliability_configuration'] = self.reliability_configuration
             import json
             from pathlib import Path
             log = Path(self._panel_config.log_dir)

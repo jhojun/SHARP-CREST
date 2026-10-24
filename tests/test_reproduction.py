@@ -120,6 +120,16 @@ def test_four_methods_train_and_evaluate(tmp_path,tiny_data,dataset,method,monke
     assert json.loads((out/'checkpoints/model/training_protocol.json').read_text())['best_checkpoint_reloaded']
     assert json.loads((out/'completion.json').read_text())['status']=='COMPLETE'
     timing=json.loads((out/'timing.json').read_text())
+    if method in ('CREST', 'S&C'):
+        reliability = timing['reliability_configuration']
+        assert reliability['formula'] == 'cr_q=A_q*V_q'
+        assert reliability['neighborhood'] == 'stp_ranked_spaced_up_to_n'
+        assert reliability['min_spacing'] == a.pred_len
+        assert reliability['shortfall_policy'] == 'use_available'
+        assert reliability['tau_v'] == 1.0
+        assert all(v > 0 for v in reliability['value_scale'])
+    else:
+        assert 'reliability_configuration' not in timing
     assert timing['retrieval_threads']['torch_threads']==2
     assert timing['threads_after_retrieval']['torch_threads']==1
     assert all(p['num_threads']==2 for p in timing['retrieval_threads']['pools'])

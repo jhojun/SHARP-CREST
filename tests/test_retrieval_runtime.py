@@ -1,3 +1,4 @@
+from reliability_reference import cr_reference
 from types import SimpleNamespace
 from unittest import mock
 
@@ -406,7 +407,7 @@ def test_batch_profile_is_querywise_reference_with_dtype_boundary():
             query_profile, tool.profile_bank[labels[row]], tool.profile_scale
         )
         similarity = distance_to_similarity(distance, 1.0)
-        reliability = topk_reliability(similarity, 4)
+        reliability = cr_reference(similarity, tool.raw_future_bank[labels[row]], 4, torch.from_numpy(data.y), tool=tool, candidate_labels=labels[row])
         sigma_q, lambda_q = map_reliability(
             reliability, 0.05, 0.30, 0.30, 0.90
         )
@@ -415,7 +416,7 @@ def test_batch_profile_is_querywise_reference_with_dtype_boundary():
         )
     for index, batch_value in enumerate(actual):
         expected = torch.stack([row[index] for row in reference_rows])
-        assert torch.equal(batch_value.cpu(), expected)
+        torch.testing.assert_close(batch_value.cpu(), expected)
 
     train_actual = tool.compute_profile_reliability_batch(
         query, labels, query_indices=np.arange(10, 15), train=True
@@ -471,7 +472,7 @@ def test_mean_profile_end_to_end_candidate_ids_and_prediction_match_reference():
             query_profile, tool.profile_bank[labels[row]], tool.profile_scale
         )
         profile_similarity = distance_to_similarity(distance, 1.0)
-        reliability = topk_reliability(profile_similarity, 4)
+        reliability = cr_reference(profile_similarity, tool.raw_future_bank[labels[row]], 4, torch.from_numpy(data.y), tool=tool, candidate_labels=labels[row])
         sigma_q, lambda_q = map_reliability(
             reliability, 0.05, 0.30, 0.30, 0.90
         )

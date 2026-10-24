@@ -25,7 +25,7 @@ def topk_reliability(similarity, k):
     return torch.topk(similarity, k, dim=-1).values.mean(dim=-1)
 
 
-def map_reliability(reliability, sigma_min, sigma_max, lambda_min, lambda_max):
-    sigma_q = sigma_min + (1.0 - reliability) * (sigma_max - sigma_min)
-    lambda_q = lambda_min + reliability * (lambda_max - lambda_min)
+def map_reliability(cr_q, sigma_min, sigma_max, lambda_min, lambda_max):
+    sigma_q = sigma_min + (1.0 - cr_q) * (sigma_max - sigma_min)
+    lambda_q = lambda_min + cr_q * (lambda_max - lambda_min)
     return sigma_q, lambda_q
